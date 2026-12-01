@@ -175,13 +175,6 @@ textarea {
   min-height: 8rem;
 }
 
-input:focus-visible,
-textarea:focus-visible,
-button:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
 /* Error state: only after interaction or a submit attempt.
    :is() keeps the rule working where :user-invalid is unsupported
    (the class is then toggled by app.js). */
@@ -216,6 +209,17 @@ button {
   transition: background-color 0.2s;
 }
 
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.actions button {
+  flex: 1 1 10rem;
+}
+
 button:hover:not([aria-disabled="true"]) {
   background: var(--accent-hover);
 }
@@ -239,10 +243,6 @@ button[aria-disabled="true"] {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-}
-
-.actions button {
-  flex: 1 1 10rem;
 }
 
 /* Screen headings receive programmatic focus on transitions. */
