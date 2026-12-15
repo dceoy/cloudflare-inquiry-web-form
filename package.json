@@ -37,7 +37,7 @@
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2",
-    "wrangler": "^4.171.1"
+    "wrangler": "^4.172.0"
   },
   "engines": {
     "node": ">=22.23.4",
