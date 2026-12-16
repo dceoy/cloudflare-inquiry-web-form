@@ -55,59 +55,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function trimmedText(value: unknown, min: number, max: number): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const text = value.trim();
+  return text.length >= min && text.length <= max ? text : null;
+}
+
 function validateFields(body: unknown): ContactFields | null {
   if (!isRecord(body)) {
     return null;
   }
-  const record = body;
-
-  let name = "";
-  if (record["name"] !== undefined) {
-    if (typeof record["name"] !== "string") {
-      return null;
-    }
-    name = record["name"].trim();
-    if (name.length > 100) {
-      return null;
-    }
-  }
-
-  if (typeof record["email"] !== "string") {
-    return null;
-  }
-  const email = record["email"].trim();
-  if (email.length === 0 || email.length > 320 || !EMAIL_RE.test(email)) {
-    return null;
-  }
-
-  if (typeof record["subject"] !== "string") {
-    return null;
-  }
-  const subject = record["subject"].trim();
+  const name =
+    body["name"] === undefined ? "" : trimmedText(body["name"], 0, 100);
+  const email = trimmedText(body["email"], 1, 320);
+  const subject = trimmedText(body["subject"], 1, 150);
+  const message = trimmedText(body["message"], 1, 2000);
+  const turnstileToken = body["turnstileToken"];
   if (
-    subject.length < 1 ||
-    subject.length > 150 ||
-    SUBJECT_NEWLINE_RE.test(subject)
+    name === null ||
+    email === null ||
+    !EMAIL_RE.test(email) ||
+    subject === null ||
+    SUBJECT_NEWLINE_RE.test(subject) ||
+    message === null ||
+    typeof turnstileToken !== "string" ||
+    turnstileToken.length < 1 ||
+    turnstileToken.length > 2048
   ) {
     return null;
   }
-
-  if (typeof record["message"] !== "string") {
-    return null;
-  }
-  const message = record["message"].trim();
-  if (message.length < 1 || message.length > 2000) {
-    return null;
-  }
-
-  if (typeof record["turnstileToken"] !== "string") {
-    return null;
-  }
-  const turnstileToken = record["turnstileToken"];
-  if (turnstileToken.length < 1 || turnstileToken.length > 2048) {
-    return null;
-  }
-
   return { name, email, subject, message, turnstileToken };
 }
 
@@ -117,14 +95,15 @@ async function readBodyWithinLimit(request: Request): Promise<string | null> {
   }
 
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let text = "";
   let totalBytes = 0;
 
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) {
-        break;
+        return text + decoder.decode();
       }
 
       totalBytes += value.byteLength;
@@ -132,19 +111,11 @@ async function readBodyWithinLimit(request: Request): Promise<string | null> {
         await reader.cancel();
         return null;
       }
-      chunks.push(value);
+      text += decoder.decode(value, { stream: true });
     }
   } finally {
     reader.releaseLock();
   }
-
-  const body = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(body);
 }
 
 async function verifyTurnstile(
@@ -187,59 +158,21 @@ async function verifyTurnstile(
   if (!isRecord(data)) {
     return "rejected";
   }
-  const result = data;
   const hostname =
-    typeof result["hostname"] === "string"
-      ? result["hostname"].toLowerCase()
-      : "";
-  return result["success"] === true &&
-    result["action"] === expectedAction &&
+    typeof data["hostname"] === "string" ? data["hostname"].toLowerCase() : "";
+  return data["success"] === true &&
+    data["action"] === expectedAction &&
     allowedHostnames.has(hostname)
     ? "success"
     : "rejected";
 }
 
-interface ResponseRecord {
-  readonly submitted: string;
-  readonly reference: string;
-  readonly name: string;
-  readonly email: string;
-  readonly subject: string;
-  readonly message: string;
-}
-
-const submittedFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Tokyo",
-  calendar: "gregory",
-  numberingSystem: "latn",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+// Asia/Tokyo has a fixed UTC+9 offset with no daylight saving time.
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 function formatSubmittedAt(date: Date): string {
-  const parts = submittedFormatter.formatToParts(date);
-  const required = (type: Intl.DateTimeFormatPartTypes): string => {
-    const value = parts.find((part) => part.type === type)?.value;
-    if (value === undefined) {
-      throw new Error(`Missing date part: ${type}`);
-    }
-    return value;
-  };
-  return `${required("year")}-${required("month")}-${required("day")} ${required("hour")}:${required("minute")} JST`;
-}
-
-function buildResponseSection(record: ResponseRecord): string {
-  return [
-    `Submitted: ${record.submitted}`,
-    `Name\n${record.name}`,
-    `Email\n${record.email}`,
-    `Subject\n${record.subject}`,
-    `Message\n${record.message}`,
-  ].join("\n\n");
+  const jst = new Date(date.getTime() + JST_OFFSET_MS).toISOString();
+  return `${jst.slice(0, 10)} ${jst.slice(11, 16)} JST`;
 }
 
 const SEND_ERROR_CODES = new Set([
@@ -296,36 +229,6 @@ async function sendEmail(
   }
 }
 
-function sendNotification(
-  env: Env,
-  record: ResponseRecord,
-): Promise<SendResult> {
-  return sendEmail(env.EMAIL, {
-    from: env.EMAIL_FROM,
-    to: env.EMAIL_TO,
-    replyTo: record.email,
-    subject: `New inquiry response: ${record.subject}`,
-    text: [
-      "You have received a new response to the inquiry form (inquiry.dceoy.com).",
-      buildResponseSection(record),
-      `---\nReply to this email to reply to the sender.\nReference: ${record.reference}`,
-    ].join("\n\n"),
-  });
-}
-
-function sendSenderCopy(env: Env, record: ResponseRecord): Promise<SendResult> {
-  return sendEmail(env.EMAIL, {
-    from: env.EMAIL_FROM,
-    to: record.email,
-    subject: `Your inquiry response: ${record.subject}`,
-    text: [
-      "Your inquiry has been received. This is a copy of your response.",
-      buildResponseSection(record),
-      `---\nYou received this email because this address was entered in the form.\nIf you did not send this inquiry, you can ignore this email.\nReference: ${record.reference}`,
-    ].join("\n\n"),
-  });
-}
-
 interface ContactDeps {
   verifyFetch?: typeof fetch;
   now?: () => Date;
@@ -367,24 +270,14 @@ export async function handleContactRequest(
     return jsonResponse(415, { error: "Unsupported content type" });
   }
 
-  let requestBody: string | null;
+  let fields: ContactFields | null;
   try {
-    requestBody = await readBodyWithinLimit(request);
+    const requestBody = await readBodyWithinLimit(request);
+    fields =
+      requestBody === null ? null : validateFields(JSON.parse(requestBody));
   } catch {
-    return jsonResponse(400, { error: "Invalid request" });
+    fields = null;
   }
-  if (requestBody === null) {
-    return jsonResponse(400, { error: "Invalid request" });
-  }
-
-  let parsedBody: unknown;
-  try {
-    parsedBody = JSON.parse(requestBody);
-  } catch {
-    return jsonResponse(400, { error: "Invalid request" });
-  }
-
-  const fields = validateFields(parsedBody);
   if (!fields) {
     return jsonResponse(400, { error: "Invalid request" });
   }
@@ -405,21 +298,42 @@ export async function handleContactRequest(
     return jsonResponse(400, { error: "Verification failed" });
   }
 
-  const record: ResponseRecord = {
-    submitted: formatSubmittedAt((deps.now ?? (() => new Date()))()),
-    reference: (deps.randomUUID ?? (() => crypto.randomUUID()))(),
-    name: fields.name || "(not provided)",
-    email: fields.email,
-    subject: fields.subject,
-    message: fields.message,
-  };
-  const sent = await sendNotification(env, record);
+  const submitted = formatSubmittedAt((deps.now ?? (() => new Date()))());
+  const reference = (deps.randomUUID ?? (() => crypto.randomUUID()))();
+  const response = [
+    `Submitted: ${submitted}`,
+    `Name\n${fields.name || "(not provided)"}`,
+    `Email\n${fields.email}`,
+    `Subject\n${fields.subject}`,
+    `Message\n${fields.message}`,
+  ].join("\n\n");
+
+  const sent = await sendEmail(env.EMAIL, {
+    from: env.EMAIL_FROM,
+    to: env.EMAIL_TO,
+    replyTo: fields.email,
+    subject: `New inquiry response: ${fields.subject}`,
+    text: [
+      "You have received a new response to the inquiry form (inquiry.dceoy.com).",
+      response,
+      `---\nReply to this email to reply to the sender.\nReference: ${reference}`,
+    ].join("\n\n"),
+  });
   if (!sent.ok) {
     return jsonResponse(502, { error: "Failed to send message" });
   }
 
   // The notification is authoritative: a failed copy never fails the request.
-  const copy = await sendSenderCopy(env, record);
+  const copy = await sendEmail(env.EMAIL, {
+    from: env.EMAIL_FROM,
+    to: fields.email,
+    subject: `Your inquiry response: ${fields.subject}`,
+    text: [
+      "Your inquiry has been received. This is a copy of your response.",
+      response,
+      `---\nYou received this email because this address was entered in the form.\nIf you did not send this inquiry, you can ignore this email.\nReference: ${reference}`,
+    ].join("\n\n"),
+  });
   if (!copy.ok) {
     // biome-ignore lint/suspicious/noConsole: server-side log of a best-effort failure
     console.error(`Failed to send the sender copy email (code: ${copy.code})`);
