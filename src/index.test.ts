@@ -269,3 +269,48 @@ for (const [error, code] of [
     ]);
   });
 }
+for (const [label, overrides, status] of [
+  ["name omitted", { name: undefined }, 200],
+  ["name 100 chars", { name: "n".repeat(100) }, 200],
+  ["name 101 chars", { name: "n".repeat(101) }, 400],
+  ["name not a string", { name: 1 }, 400],
+  ["padded fields are trimmed", { email: " a@b.co ", subject: " s " }, 200],
+  ["email missing", { email: undefined }, 400],
+  ["email with newline", { email: "a@b.co\nBcc: x@y.z" }, 400],
+  ["email 321 chars", { email: `${"a".repeat(316)}@b.co` }, 400],
+  ["subject blank", { subject: "   " }, 400],
+  ["subject 150 chars", { subject: "s".repeat(150) }, 200],
+  ["subject 151 chars", { subject: "s".repeat(151) }, 400],
+  ["subject with newline", { subject: "a\nb" }, 400],
+  ["message blank", { message: " \n " }, 400],
+  ["message 2000 chars", { message: "m".repeat(2000) }, 200],
+  ["message 2001 chars", { message: "m".repeat(2001) }, 400],
+  ["token empty", { turnstileToken: "" }, 400],
+  ["token 2048 chars", { turnstileToken: "t".repeat(2048) }, 200],
+  ["token 2049 chars", { turnstileToken: "t".repeat(2049) }, 400],
+  ["token not a string", { turnstileToken: 1 }, 400],
+] as const) {
+  test(`validation: ${label} -> ${status}`, async () => {
+    const email = emailBinding();
+    const verify = siteverify();
+    const res = await handleContactRequest(
+      request({ ...BODY, ...overrides }),
+      { ...BASE_ENV, EMAIL: email.binding },
+      deps(verify.fn),
+    );
+    assert.equal(res.status, status);
+    assert.equal(verify.calls.length, status === 200 ? 1 : 0);
+  });
+}
+test("non-object JSON bodies are rejected", async () => {
+  for (const body of [null, [], "text", 1]) {
+    const email = emailBinding();
+    const verify = siteverify();
+    const res = await handleContactRequest(
+      request(body),
+      { ...BASE_ENV, EMAIL: email.binding },
+      deps(verify.fn),
+    );
+    assert.equal(res.status, 400);
+  }
+});

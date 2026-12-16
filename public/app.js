@@ -143,7 +143,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const readValues = () => ({
-    name: document.getElementById("name").value || "",
+    name: document.getElementById("name").value,
     email: document.getElementById("email").value,
     subject: document.getElementById("subject").value,
     message: document.getElementById("message").value,
@@ -186,11 +186,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    // Read the Turnstile token
-    const turnstileInput = document.querySelector(
-      '[name="cf-turnstile-response"]',
-    );
-    const turnstileToken = turnstileInput ? turnstileInput.value : "";
+    const turnstileToken =
+      document.querySelector('[name="cf-turnstile-response"]')?.value ?? "";
 
     // The token is empty until the challenge (re)solves, e.g. right after the
     // confirm screen opens. Don't POST; tell the user to wait and retry.
@@ -203,9 +200,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     submitting = true;
 
-    // Build the payload
     const values = readValues();
-    const payload = { ...values, turnstileToken };
 
     sendBtn.setAttribute("aria-disabled", "true");
     backBtn.setAttribute("aria-disabled", "true");
@@ -218,24 +213,19 @@ document.addEventListener("DOMContentLoaded", () => {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...values, turnstileToken }),
       });
 
-      if (response.ok) {
-        // Success: summarize what was actually sent, then clear the form.
-        fillSummary("done-summary", values);
-        form.reset();
-        setStatus("success", "Thank you! Your message has been sent.");
-        showScreen("done");
-      } else {
-        // Error response: stay on the confirm screen so the user can retry.
-        setStatus(
-          "error",
-          "Something went wrong. Please try again later. Your message is still here.",
-        );
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
       }
+      // Summarize what was actually sent, then clear the form.
+      fillSummary("done-summary", values);
+      form.reset();
+      setStatus("success", "Thank you! Your message has been sent.");
+      showScreen("done");
     } catch {
-      // Network or fetch error
+      // Stay on the confirm screen so the user can retry.
       setStatus(
         "error",
         "Something went wrong. Please try again later. Your message is still here.",
@@ -246,7 +236,6 @@ document.addEventListener("DOMContentLoaded", () => {
       backBtn.removeAttribute("aria-disabled");
       confirmScreen.removeAttribute("aria-busy");
 
-      // Reset Turnstile widget for next submission
       if (typeof globalThis.turnstile !== "undefined") {
         globalThis.turnstile.reset();
       }
